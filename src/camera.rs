@@ -1,74 +1,83 @@
-//! Orbit camera. The raymarcher needs the eye position and a ray basis
-//! (forward / right / up + tan(fov/2) + aspect) rather than a view-projection
-//! matrix, so that's what this exposes.
+//! Orbit camera around the black hole at the origin. The ray marcher needs the
+//! eye position and the image-plane basis rather than a view-projection matrix.
 
-use crate::math::{vec3, Vec3};
+use std::f32::consts::TAU;
+
+use crate::math::Vec3;
+
+const DEFAULT_DISTANCE: f32 = 22.0;
+const DEFAULT_YAW: f32 = 0.7;
+const DEFAULT_PITCH: f32 = 0.22;
+const FOV_Y_DEGREES: f32 = 50.0;
+const DISTANCE_RANGE: (f32, f32) = (3.0, 200.0);
+/// Keeps the view direction off the pole, where the basis would degenerate.
+const MAX_PITCH: f32 = 1.55;
+/// Radians per pixel of mouse drag.
+const ROTATE_SPEED: f32 = 0.005;
+/// Change of ln(distance) per wheel line.
+const ZOOM_SPEED: f32 = 0.1;
 
 pub struct OrbitCamera {
-    pub target: Vec3,
-    pub distance: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub fov: f32, // radians (vertical)
-    pub aspect: f32,
+    distance: f32,
+    yaw: f32,
+    pitch: f32,
+    aspect: f32,
 }
 
+/// Eye position and the vectors spanning the image plane: a pixel at NDC
+/// `(x, y)` looks along `forward + x * right + y * up`.
 pub struct RayBasis {
     pub eye: Vec3,
     pub forward: Vec3,
+    /// Unit right vector scaled by `tan(fov / 2) * aspect`.
     pub right: Vec3,
+    /// Unit up vector scaled by `tan(fov / 2)`.
     pub up: Vec3,
-    pub tan_half: f32,
-    pub aspect: f32,
 }
 
 impl OrbitCamera {
-    pub fn new(distance: f32, aspect: f32) -> OrbitCamera {
-        OrbitCamera {
-            target: Vec3::default(),
-            distance,
-            yaw: 0.7,
-            pitch: 0.22,
-            fov: 50.0 * std::f32::consts::PI / 180.0,
+    pub fn new(aspect: f32) -> Self {
+        Self {
+            distance: DEFAULT_DISTANCE,
+            yaw: DEFAULT_YAW,
+            pitch: DEFAULT_PITCH,
             aspect,
         }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new(self.aspect);
     }
 
     pub fn set_aspect(&mut self, aspect: f32) {
         self.aspect = aspect;
     }
 
+    /// Orbits by a mouse drag of `(dx, dy)` pixels.
     pub fn rotate(&mut self, dx: f32, dy: f32) {
-        self.yaw += dx * 0.005;
-        self.pitch += dy * 0.005;
-        let lim = 1.55;
-        self.pitch = self.pitch.clamp(-lim, lim);
+        self.yaw = (self.yaw + dx * ROTATE_SPEED).rem_euclid(TAU);
+        self.pitch = (self.pitch + dy * ROTATE_SPEED).clamp(-MAX_PITCH, MAX_PITCH);
     }
 
-    pub fn zoom(&mut self, amount: f32) {
-        self.distance *= (1.0 - amount * 0.1).clamp(0.5, 1.5);
-        self.distance = self.distance.clamp(3.0, 200.0);
+    /// Zooms in for positive `lines` (mouse-wheel notches), out for negative.
+    pub fn zoom(&mut self, lines: f32) {
+        let (min, max) = DISTANCE_RANGE;
+        self.distance = (self.distance * (-ZOOM_SPEED * lines).exp()).clamp(min, max);
     }
 
-    pub fn eye(&self) -> Vec3 {
-        let cp = self.pitch.cos();
-        let dir = vec3(cp * self.yaw.cos(), self.pitch.sin(), cp * self.yaw.sin());
-        self.target + dir * self.distance
-    }
-
-    pub fn basis(&self) -> RayBasis {
-        let eye = self.eye();
-        let forward = (self.target - eye).normalized();
-        let world_up = vec3(0.0, 1.0, 0.0);
-        let right = forward.cross(world_up).normalized();
+    pub fn ray_basis(&self) -> RayBasis {
+        let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
+        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+        let eye = Vec3::new(cos_pitch * cos_yaw, sin_pitch, cos_pitch * sin_yaw) * self.distance;
+        let forward = (-eye).normalized();
+        let right = forward.cross(Vec3::Y).normalized();
         let up = right.cross(forward);
+        let tan_half = (FOV_Y_DEGREES.to_radians() * 0.5).tan();
         RayBasis {
             eye,
             forward,
-            right,
-            up,
-            tan_half: (self.fov * 0.5).tan(),
-            aspect: self.aspect,
+            right: right * (tan_half * self.aspect),
+            up: up * tan_half,
         }
     }
 }

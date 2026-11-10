@@ -23,14 +23,16 @@ far side of the disk folded into view by gravity.
 - **Gravitational lensing.** Light bending is computed by integrating the null
   geodesic, reduced to a central acceleration `a = -1.5 · h² · r / |r|⁵` (with
   the Schwarzschild radius `r_s = 1`), where `h² = |r × v|²` is the conserved
-  angular momentum. Background stars are warped around the hole and the disk
-  wraps over itself.
+  angular momentum. A second-order leapfrog integrator keeps the shadow edge and
+  the lensed images accurate at real-time step counts. Background stars are
+  warped around the hole and the disk wraps over itself.
 - **Photon ring & shadow.** Rays whose impact parameter drops below the critical
   `b_crit = 3√3/2 · r_s ≈ 2.598` fall through the horizon and return black,
   producing the shadow and the bright ring of nearly-trapped light around it.
 - **Accretion disk** from the innermost stable circular orbit (`r = 3 r_s`)
-  outward, with procedural turbulence, a temperature gradient (blue-white inner,
-  orange rim) and Keplerian rotation.
+  outward: a luminous mid-plane plus a thick, self-absorbing flow, with
+  procedural turbulence, a temperature gradient (blue-white inner, orange rim)
+  and Keplerian rotation.
 - **Relativistic effects on the disk:** Doppler beaming and blue/redshift from
   the orbital motion (the side rotating toward you is brighter and bluer — the
   signature asymmetry) plus gravitational redshift dimming near the horizon.
@@ -43,21 +45,13 @@ far side of the disk folded into view by gravity.
 
 ## Build & run
 
-The viewer needs the `render` feature (pulls `winit` / `glutin` / `glow`):
-
 ```
-cargo run --release --features render
+cargo run --release
 ```
 
-The headless validator needs no GPU and no GL:
-
-```
-cargo run --release --bin verify          # prints GR checks, writes /tmp/bh.ppm
-```
-
-A recent Rust toolchain is recommended (the GL stack uses winit 0.29 / glutin
-0.31). Edition 2021. Run the viewer on a machine with real GPU drivers
-(OpenGL 3.3+); it will not work over Remote Desktop.
+Requires Rust 1.88+ (edition 2024). The GL stack is winit 0.30, glutin 0.32 and
+glow 0.18. Run it on a machine with real GPU drivers: it asks for OpenGL 3.3
+core and falls back to OpenGL ES 3.0; it will not work over Remote Desktop.
 
 ## Controls
 
@@ -65,10 +59,14 @@ A recent Rust toolchain is recommended (the GL stack uses winit 0.29 / glutin
 | --- | --- |
 | Left-drag | Orbit the camera |
 | Mouse wheel | Zoom |
-| `Space` | Pause / resume disk rotation |
+| `Space` | Pause / resume the animation |
 | `Up` / `Down` | Ray-march steps — quality vs. speed |
 | `R` | Reset view |
 | `Esc` | Quit |
+
+The window title shows the current step count and frame rate. Keys are matched
+by physical position, so they work with any keyboard layout. While paused, a
+frame is drawn only when the view changes.
 
 If it runs slowly, drop the step count with `Down` (default 400). A discrete GPU
 handles 600–900 comfortably; lensing quality near the ring improves with steps.
@@ -82,14 +80,32 @@ can end a ray:
 1. it crosses the horizon (`r < r_s`) and is swallowed → black;
 2. it escapes to infinity → sample the procedural starfield/nebula along the
    final (bent) direction;
-3. it crosses the equatorial plane inside the disk annulus → accumulate disk
-   emission (with partial transparency, so the lensed far side shows through).
+3. the accumulated disk and jet opacity makes everything behind it invisible.
+
+Along the way it crosses the equatorial plane inside the disk annulus →
+accumulate the mid-plane emission (with partial transparency, so the lensed far
+side shows through), and passes through the thick disk and the jets → add their
+emission and absorption over each step.
+
+The step size is adaptive — small near the hole where the path curves hard,
+larger farther out, and long strides outside the sphere that encloses the disk
+and jets. A camera beyond the escape radius jumps straight to it. If the step
+budget runs out, rays that are still able to escape (outgoing outside the photon
+sphere, or above the critical impact parameter) get the sky instead of black.
 
 The disk colour combines a radial temperature gradient, procedural turbulence
 that rotates differentially (Kepler), gravitational redshift `√(1 − r_s/r)` and a
-relativistic Doppler factor `δ = 1 / (γ(1 − β·μ))` with beaming `∝ δ³`. The step
-size is adaptive — small near the hole where the path curves hard, larger far
-away.
+relativistic Doppler factor `δ = 1 / (γ(1 − β·μ))`, where `β` is the speed of a
+circular orbit measured by a static observer, `√(M / (r − 2M))`, and `μ` is the
+cosine between the orbital velocity and the photon's local direction of travel.
+The frequency ratio `g = √(1 − r_s/r) · δ` shifts the colour and boosts the
+brightness as `g^4.2` (bolometric `g⁴`).
+
+Keplerian shear winds any texture up without limit, so a naively rotating disk
+turns into aliased rings within minutes. The disk texture is therefore made of
+two copies, each advected for at most 20 s, restarted alternately with fresh
+random offsets and cross-faded — the swirl looks the same after hours as it does
+after seconds.
 
 ## Relativistic jet model
 
@@ -106,12 +122,13 @@ simulation. The assumptions are explicit:
 - each jet is a transparent cone along `+Y` / `-Y`, launched just outside the
   horizon and fading with height;
 - the plasma has a spine/sheath density profile plus procedural knots and shock
-  bands to avoid a sterile smooth cone;
+  bands to avoid a sterile smooth cone; the helical pattern drifts outward and
+  co-rotates with the disk in both jets;
 - the bulk flow moves outward with `β = v/c`, accelerating from about `0.55c`
   near the base to about `0.94c` farther out;
 - observed emission uses the same Doppler factor form
   `δ = 1 / (γ(1 − β μ))`, where `μ` is the cosine between the local outflow
-  direction and the direction to the camera;
+  direction and the photon's direction of travel;
 - synchrotron-like optically-thin intensity is boosted approximately as
   `δ^(3+α)` with spectral index `α ≈ 0.65`;
 - gravitational redshift is approximated by `g_grav = √(1 − r_s/r)`, so emission
@@ -119,11 +136,10 @@ simulation. The assumptions are explicit:
 - the final colour shift uses `g = g_grav · δ`, so the approaching jet becomes
   brighter/bluer and the receding jet becomes dimmer/redder.
 
-In code this lives in `jetSample()` in `src/render.rs` and `jet_sample()` in
-`src/blackhole.rs`. During each ray step the renderer adds a small amount of
-jet emission and opacity before advancing the photon. The jets are mostly
-transparent; opacity is only used to give the dense base some self-occlusion and
-to stop infinite accumulation.
+In code this lives in `jetSample()` in `src/shaders/blackhole.frag`. During each
+ray step the renderer adds a small amount of jet emission and opacity before
+advancing the photon. The jets are mostly transparent; opacity is only used to
+give the dense base some self-occlusion and to stop infinite accumulation.
 
 Important limitation: because the spacetime is Schwarzschild, this does not
 model frame dragging, black-hole spin, Blandford-Znajek launching, magnetic
@@ -132,30 +148,21 @@ would need a Kerr geodesic integrator plus GRMHD-derived density, velocity and
 magnetic-field data. This implementation is a visually serious relativistic
 jet approximation that fits the current single-pass real-time renderer.
 
-## Verification
-
-The renderer's core is validated headless (`src/blackhole.rs` + `src/bin/verify.rs`),
-which matters because the shader itself can't be unit-tested:
-
-- **Light deflection vs General Relativity.** The measured bending angle for a
-  ray of impact parameter `b` is compared against Einstein's `2 r_s / b`. The
-  ratio tends to 1 for large `b` (weak field) and grows for small `b` (strong
-  field) — exactly as GR predicts — which confirms the geodesic constant.
-- **Photon capture.** Rays below `b_crit ≈ 2.598 r_s` are swallowed; rays above
-  it escape.
-- **Reference image.** `verify` renders a frame with the *same* maths as the
-  shader to a PPM, so the lensing and disk can be eyeballed without a GPU.
-
-The GLSL fragment shader in `src/render.rs` is a line-by-line mirror of the
-validated Rust in `src/blackhole.rs`.
-
 ## Tuning
 
-In `src/blackhole.rs` / the shader: `DISK_IN` / `DISK_OUT` (disk extent),
-the temperature colours, the `1.4` disk emission gain, and the Doppler `β` cap.
-For jets, tune the cone opening angle, launch/fade heights, terminal `β`,
-spectral index `alphaSpec`, emission gain `0.105`, and optical-depth scale
-`0.040`. In `src/camera.rs`: starting distance and field of view. Camera pitch
+All tunables are named constants at the top of `src/shaders/blackhole.frag`:
+
+- **Disk:** `DISK_IN` / `DISK_OUT` (extent), `DISK_H0` / `DISK_H1` (thickness),
+  `BETA_MAX` (Doppler `β` cap), `THIN_GAIN` / `VOLUME_GAIN` (emission),
+  `VOLUME_OPACITY`, `DISK_SPIN` (texture swirl speed) and `FLOW_PERIOD`
+  (how long a texture layer is sheared before it restarts). The temperature
+  colours are in `diskSample()` / `diskVolumeSample()`.
+- **Jets:** `JET_OPENING` (cone opening, `tan` of the half-angle), `JET_BASE` /
+  `JET_TOP` (launch and fade heights), `JET_SPECTRAL_INDEX`, `JET_GAIN` and
+  `JET_OPACITY`; the `β` profile is in `jetSample()`.
+- **Integrator:** `STEP_SCALE` / `STEP_MAX` (step size) and `ESCAPE`.
+
+In `src/camera.rs`: starting distance, angles and field of view. Camera pitch
 near the disk plane gives the most dramatic lensing; elevated angles show the
 jet/counter-jet asymmetry more clearly.
 
@@ -163,13 +170,14 @@ jet/counter-jet asymmetry more clearly.
 
 ```
 src/
-  math.rs        Vec3 (no math crate)
-  camera.rs      orbit camera -> eye + ray basis
-  blackhole.rs   geodesic integrator + disk + starfield (CPU reference)
-  render.rs      glow renderer + the GLSL raymarch shader
-  app.rs         window, GL context, main loop
-  main.rs        entry point (dispatches to the viewer)
-  bin/verify.rs  headless GR checks + reference render
+  main.rs                  entry point
+  app.rs                   event handling, controls, frame loop
+  graphics.rs              window, GL context and surface (winit + glutin)
+  render.rs                glow renderer: shader program and the draw call
+  camera.rs                orbit camera -> eye + ray basis
+  math.rs                  Vec3 (no math crate)
+  shaders/fullscreen.vert  fullscreen triangle
+  shaders/blackhole.frag   geodesic ray marcher: disk, jets, starfield
 ```
 
 ## Technical notes
@@ -178,7 +186,7 @@ src/
   render is a single fullscreen-triangle fragment shader. No engine.
 - **No math/physics/render crates.** Vector maths, the geodesic integrator and
   all shading are hand-written.
-- **Rust**, edition 2021.
+- **Rust**, edition 2024.
 
 ## License
 

@@ -1,86 +1,56 @@
-//! Minimal Vec3. No external math crate — this is a "from scratch" piece.
+//! Minimal 3-vector for the camera; all heavy maths lives in the shader.
 
-#[derive(Clone, Copy, Debug, Default)]
+use std::ops::{Mul, Neg};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,
     pub z: f32,
 }
 
-#[inline]
-pub fn vec3(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3 { x, y, z }
-}
-
 impl Vec3 {
-    #[inline]
-    pub fn splat(s: f32) -> Vec3 {
-        Vec3 { x: s, y: s, z: s }
+    pub const Y: Self = Self::new(0.0, 1.0, 0.0);
+
+    pub const fn new(x: f32, y: f32, z: f32) -> Self {
+        Self { x, y, z }
     }
-    #[inline]
-    pub fn dot(self, o: Vec3) -> f32 {
+
+    pub fn dot(self, o: Self) -> f32 {
         self.x * o.x + self.y * o.y + self.z * o.z
     }
-    #[inline]
-    pub fn length_sq(self) -> f32 {
-        self.dot(self)
+
+    pub fn cross(self, o: Self) -> Self {
+        Self::new(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
     }
-    #[inline]
+
     pub fn length(self) -> f32 {
-        self.length_sq().sqrt()
+        self.dot(self).sqrt()
     }
-    #[inline]
-    pub fn normalized(self) -> Vec3 {
-        let l = self.length();
-        if l > 1e-12 {
-            self * (1.0 / l)
-        } else {
-            self
-        }
-    }
-    #[inline]
-    pub fn cross(self, o: Vec3) -> Vec3 {
-        Vec3 {
-            x: self.y * o.z - self.z * o.y,
-            y: self.z * o.x - self.x * o.z,
-            z: self.x * o.y - self.y * o.x,
-        }
+
+    /// Unit vector in the same direction; a zero vector is returned unchanged.
+    pub fn normalized(self) -> Self {
+        let len = self.length();
+        if len > 0.0 { self * len.recip() } else { self }
     }
 }
 
-impl std::ops::Add for Vec3 {
-    type Output = Vec3;
-    #[inline]
-    fn add(self, o: Vec3) -> Vec3 {
-        Vec3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z }
+impl Mul<f32> for Vec3 {
+    type Output = Self;
+
+    fn mul(self, s: f32) -> Self {
+        Self::new(self.x * s, self.y * s, self.z * s)
     }
 }
-impl std::ops::Sub for Vec3 {
-    type Output = Vec3;
-    #[inline]
-    fn sub(self, o: Vec3) -> Vec3 {
-        Vec3 { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z }
-    }
-}
-impl std::ops::Mul<f32> for Vec3 {
-    type Output = Vec3;
-    #[inline]
-    fn mul(self, s: f32) -> Vec3 {
-        Vec3 { x: self.x * s, y: self.y * s, z: self.z * s }
-    }
-}
-impl std::ops::Mul<Vec3> for Vec3 {
-    type Output = Vec3;
-    #[inline]
-    fn mul(self, o: Vec3) -> Vec3 {
-        Vec3 { x: self.x * o.x, y: self.y * o.y, z: self.z * o.z }
-    }
-}
-impl std::ops::AddAssign for Vec3 {
-    #[inline]
-    fn add_assign(&mut self, o: Vec3) {
-        self.x += o.x;
-        self.y += o.y;
-        self.z += o.z;
+
+impl Neg for Vec3 {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y, -self.z)
     }
 }
