@@ -4,9 +4,8 @@
 //! (`shaders/blackhole.frag`) traces photons backwards along their bent paths.
 
 mod app;
-mod camera;
 mod graphics;
-mod math;
+use blackhole::{camera, math};
 mod render;
 
 use std::process::ExitCode;

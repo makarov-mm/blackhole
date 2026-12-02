@@ -1,12 +1,16 @@
 //! Minimal 3-vector for the camera; all heavy maths lives in the shader.
 
-use std::ops::{Mul, Neg};
+use std::ops::{Add, AddAssign, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,
     pub z: f32,
+}
+
+pub const fn vec3(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, y, z)
 }
 
 impl Vec3 {
@@ -28,14 +32,48 @@ impl Vec3 {
         )
     }
 
+    pub fn length_sq(self) -> f32 {
+        self.dot(self)
+    }
+
     pub fn length(self) -> f32 {
-        self.dot(self).sqrt()
+        self.length_sq().sqrt()
     }
 
     /// Unit vector in the same direction; a zero vector is returned unchanged.
     pub fn normalized(self) -> Self {
         let len = self.length();
         if len > 0.0 { self * len.recip() } else { self }
+    }
+}
+
+impl Add for Vec3 {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self::new(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z)
+    }
+}
+
+impl AddAssign for Vec3 {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+
+impl Sub for Vec3 {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self {
+        Self::new(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z)
+    }
+}
+
+impl Mul<Vec3> for Vec3 {
+    type Output = Self;
+
+    fn mul(self, rhs: Self) -> Self {
+        Self::new(self.x * rhs.x, self.y * rhs.y, self.z * rhs.z)
     }
 }
 

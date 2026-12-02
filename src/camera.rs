@@ -55,8 +55,12 @@ impl OrbitCamera {
 
     /// Orbits by a mouse drag of `(dx, dy)` pixels.
     pub fn rotate(&mut self, dx: f32, dy: f32) {
-        self.yaw = (self.yaw + dx * ROTATE_SPEED).rem_euclid(TAU);
-        self.pitch = (self.pitch + dy * ROTATE_SPEED).clamp(-MAX_PITCH, MAX_PITCH);
+        self.set_angles(self.yaw + dx * ROTATE_SPEED, self.pitch + dy * ROTATE_SPEED);
+    }
+
+    pub fn set_angles(&mut self, yaw: f32, pitch: f32) {
+        self.yaw = yaw.rem_euclid(TAU);
+        self.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH);
     }
 
     /// Zooms in for positive `lines` (mouse-wheel notches), out for negative.
